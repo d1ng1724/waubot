@@ -1,0 +1,132 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 프로젝트 개요
+
+waubot은 Discord 슬래시 명령어 봇으로, 사용자의 현재 위치를 저장하고 매일 정해진 시각에 채널로 알림을 보낸다. 데이터는 Redis(STRING)에만 저장하며, 자정에 자동 초기화된다.
+
+## 실행 명령
+
+### 로컬 개발
+
+```bash
+# 의존성 설치
+pip install -r requirements.txt
+
+# 봇 실행 (로컬 Redis 필요)
+python bot.py
+```
+
+### Docker
+
+```bash
+# 봇 + Redis 동시 실행
+docker compose up --build
+
+# 백그라운드 실행
+docker compose up -d --build
+
+# 로그 확인
+docker compose logs -f bot
+```
+
+### 테스트
+
+```bash
+pytest -v                                                          # 전체
+pytest tests/test_redis_client.py                                  # 파일 단위
+pytest tests/test_redis_client.py::test_set_location               # 함수 단위
+```
+
+테스트가 없는 상태라면 `pytest`, `pytest-asyncio`를 dev 의존성으로 추가한 뒤 작성한다. Redis 의존 코드는 `fakeredis`로 격리하고, discord.py 객체는 `unittest.mock`으로 스텁 처리한다.
+
+### 보안 검증
+
+```bash
+grep -rn "DISCORD_TOKEN\s*=\s*[\"']" --include="*.py"
+grep -rn "redis://.*:.*@" --include="*.py"
+git ls-files | grep -x ".env"   # 결과 있으면 즉시 조치
+```
+
+## 아키텍처
+
+```
+bot.py                  # WauBot 초기화, cog 로드, 전역 명령어 동기화(tree.sync)
+config.py               # 환경변수 로드 (dotenv) — 모든 설정값의 단일 진입점
+redis_client.py         # 비동기 Redis 헬퍼 (set/get/clear)
+cogs/
+  location.py           # /위치 슬래시 명령어 (Cog)
+  scheduler.py          # 정기 알림(send_locations) + 자정 초기화(reset_locations) tasks.loop
+  settings.py           # /채널설정 슬래시 명령어 (Cog) — 길드별 알림 채널 지정
+```
+
+**데이터 흐름**:
+1. 사용자가 `/위치 도서실` 입력 → `LocationCog.위치()` → `redis_client.set_location()` → Redis `location:{guild_id}:{user_id}` 키에 저장
+2. 서버 관리자가 `/채널설정 #채널` 입력 → `SettingsCog.채널설정()` → `redis_client.set_guild_channel()` → Redis `guild:{guild_id}:channel` 키에 저장 (알림을 받으려면 길드마다 최초 1회 필수)
+3. 매일 `ALERT_HOUR:ALERT_MINUTE`(기본 09:00 KST) → `SchedulerCog.send_locations()` → 길드별로 `redis_client.get_guild_channel()`로 알림 채널 조회(미설정 시 스킵) → `redis_client.get_all_locations()` → Discord 임베드로 알림
+4. 매일 자정(00:00 KST) → `SchedulerCog.reset_locations()` → `redis_client.clear_all_locations()` → `location:*` 키 일괄 삭제 (`guild:*:channel` 설정은 유지됨)
+
+**멀티 길드 지원**: 키에 `guild_id`를 포함(`location:{guild_id}:{user_id}`)해 여러 서버의 데이터가 섞이지 않는다.
+
+## Redis 키 규칙
+
+- 형식: `{도메인}:{guild_id}:{user_id}` (영구 설정성 데이터는 `{도메인}:{guild_id}` 형태도 허용, 예: `guild:{guild_id}:channel`)
+- 현재 도메인: `location`(자정 초기화 대상), `guild`(채널 설정, 영구 유지)
+- `KEYS` 사용 금지 — 항상 `scan_iter(match=...)`로 패턴 조회
+- 자정 초기화는 `location:*`만 대상으로 한다 — `guild:*` 등 영구 데이터는 별도 prefix로 분리해 초기화에서 제외한다
+
+## 환경변수
+
+| 변수 | 필수 | 기본값 | 설명 |
+|------|------|--------|------|
+| `DISCORD_TOKEN` | ✅ | — | Discord 봇 토큰 |
+| `REDIS_HOST` | — | `localhost` | Redis 호스트 (Docker: `redis`) |
+| `REDIS_PORT` | — | `6379` | Redis 포트 |
+| `REDIS_DB` | — | `0` | Redis DB 번호 |
+| `ALERT_HOUR` | — | `9` | 알림 시각(시) |
+| `ALERT_MINUTE` | — | `0` | 알림 시각(분) |
+| `TIMEZONE` | — | `Asia/Seoul` | 시간대 |
+
+`.env.example`을 복사해 `.env`를 만든다. `.env`는 커밋하지 않는다.
+
+알림 채널은 환경변수가 아니라 길드별로 `/채널설정` 슬래시 명령어(`manage_guild` 권한 필요)를 통해 Redis에 저장한다. 배포 후 서버마다 최초 1회 실행하지 않으면 `send_locations()`가 해당 길드를 건너뛴다.
+
+## 슬래시 명령어 설계 규칙
+
+- 명령어명은 한글 단어 하나 (`/위치`)
+- 파라미터는 `@app_commands.describe`로 설명 추가
+- 개인 확인/에러 → `ephemeral=True`, 채널 알림 → `discord.Embed`
+- guild_id가 `None`인 DM 케이스를 항상 고려
+- 알림 메시지 전송 시 사용자 입력값에 의한 멘션 차단: `allowed_mentions=discord.AllowedMentions.none()`
+- 3초 초과 작업은 `interaction.response.defer()` 후 `followup.send()`
+
+## 커밋 컨벤션
+
+형식: `type(scope): description`
+
+- **type**: `add` / `update` / `fix` / `refactor` / `ci/cd` / `docs` / `test` / `merge`
+- **description**: 한국어, 마침표 없이, 종결형(`~합니다`, `~했습니다`) 지양
+- 제목 한 줄만 (본문 없음)
+
+**scope 목록**:
+
+| Scope | 대상 |
+|-------|------|
+| `location` | `cogs/location.py` |
+| `scheduler` | `cogs/scheduler.py` |
+| `settings` | `cogs/settings.py` |
+| `redis` | `redis_client.py` |
+| `config` | `config.py`, `.env.example` |
+| `bot` | `bot.py` |
+| `docker` | `Dockerfile`, `docker-compose.yml`, `.dockerignore` |
+| `global` | 여러 영역에 걸친 변경 |
+| `ci/cd` | 빌드/배포 파이프라인 |
+
+## 보안 체크포인트
+
+명령어/스케줄러 변경 시 확인:
+- 토큰·시크릿이 코드에 직접 박혀있지 않은가 (`config.py`를 통해서만 로드)
+- 사용자 입력값이 멘션·마크다운 인젝션 없이 출력되는가
+- Redis 포트가 외부에 불필요하게 노출되어 있지 않은가 (현재 docker-compose에서 `ports` 없음)
+- `Dockerfile`이 비루트 사용자(`appuser`)로 실행되는가
