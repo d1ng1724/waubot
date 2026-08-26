@@ -45,6 +45,7 @@ waubot/
 ├── Dockerfile           # 비루트(appuser) 실행
 ├── docker-compose.yml   # redis healthcheck + 볼륨 영속화
 ├── .env.example
+├── .gitattributes       # 줄바꿈 LF 고정 (core.autocrlf 무시)
 ├── CLAUDE.md            # AI 코딩 에이전트용 프로젝트 규칙
 └── docs/
     └── PROJECT.md       # (이 문서)
@@ -141,8 +142,8 @@ prefix로 분리한 설계다.
 
 | 명령어 | 파라미터 | 권한 | 응답 |
 |--------|----------|------|------|
-| `/위치` | `위치: str` — 현재 있는 곳 | 전원 | ephemeral |
-| `/채널설정` | `채널: TextChannel` | `manage_guild` | ephemeral |
+| `/위치` | `위치: Range[str, 1, 50]` — 현재 있는 곳 | 전원 | ephemeral |
+| `/채널설정` | `채널: TextChannel` | `manage_guild` | ephemeral (봇 전송 권한 미달 시 거절) |
 
 설계 규칙 (신규 명령어 추가 시 준수):
 
@@ -151,8 +152,12 @@ prefix로 분리한 설계다.
 - 개인 확인·에러는 `ephemeral=True`, 채널 공지는 `discord.Embed`.
 - 권한 제한은 `@app_commands.default_permissions(...)`로 선언한다.
 - `guild_id`가 `None`인 DM 케이스를 항상 고려한다.
-- 사용자 입력을 채널에 출력할 때는 `allowed_mentions=discord.AllowedMentions.none()`으로
-  멘션 인젝션을 차단한다.
+- 사용자 입력을 채널에 출력할 때는 **두 가지를 모두** 적용한다.
+  `allowed_mentions=discord.AllowedMentions.none()`으로 멘션을 막고,
+  `_sanitize()`(개행·연속 공백 접기 + `discord.utils.escape_markdown()`)로 마크다운을 막는다.
+  전자만으로는 볼드·개행을 이용한 **다른 사람 줄 위조**를 막지 못한다.
+- 채널에 누적 출력되는 입력값은 `app_commands.Range`로 길이를 제한한다.
+  임베드 `description` 상한이 4096자라 제한이 없으면 한 명이 길드 전체 알림을 막을 수 있다.
 - 3초를 넘길 수 있는 작업은 `interaction.response.defer()` 후 `followup.send()`.
 
 ## 7. 환경변수
@@ -212,7 +217,7 @@ dev 의존성으로 넣고, Redis 의존 코드는 `fakeredis`로, discord.py �
 명령어·스케줄러를 변경할 때마다 확인한다.
 
 - [ ] 토큰·시크릿이 코드에 직접 박혀 있지 않은가 (반드시 `config.py` 경유)
-- [ ] 사용자 입력이 멘션·마크다운 인젝션 없이 출력되는가 (`AllowedMentions.none()`)
+- [ ] 사용자 입력이 멘션·마크다운 인젝션 없이 출력되는가 (`AllowedMentions.none()` + `_sanitize()`)
 - [ ] 길드 관리 기능에 권한 검증이 있는가 (`default_permissions`)
 - [ ] Redis 포트가 외부에 불필요하게 노출되어 있지 않은가
 - [ ] `Dockerfile`이 비루트(`appuser`)로 실행되는가
@@ -248,23 +253,36 @@ git ls-files | grep -x ".env"     # 결과가 나오면 즉시 조치
 
 ## 11. 현재 알려진 한계 / 개선 여지
 
-코드를 그대로 읽었을 때 드러나는 제약들이다. 버그 리포트가 아니라 확장 시 고려할 지점 목록이다.
+버그 리포트가 아니라 확장 시 고려할 지점 목록이다.
 
-1. **DM에서의 `/위치`** — `interaction.guild_id`가 `None`이면 `location:None:{user_id}` 키가
-   생성된다. `update_alert_message` 호출부에는 `guild is not None` 가드가 있지만
-   `set_location` 앞에는 없다. DM 사용을 막으려면 `@app_commands.guild_only()`가 확실하다.
-2. **`get_all_locations`의 N+1** — SCAN으로 키를 순회하며 키마다 `GET`을 호출한다.
-   인원이 커지면 `MGET`이나 HASH 자료구조로 바꿀 여지가 있다.
-3. **`guild.get_channel()`은 캐시 조회** — 캐시에 없으면 알림이 조용히 스킵된다.
-   실패를 인지하려면 `fetch_channel()` 폴백이나 경고 로그가 필요하다.
-4. **`reset_locations`는 전역 삭제** — `location:*` 전체를 지운다. 같은 Redis DB를
+1. **`get_all_locations`의 N+1** — SCAN으로 키를 순회하며 키마다 `GET`을 호출한다.
+   인원이 커지면 `MGET`이나 HASH 자료구조로 바꿀 여지가 있다. 현 규모에서는 조기 최적화다.
+2. **`guild.get_channel()`은 캐시 조회** — 캐시에 없으면 알림이 스킵된다. 경고 로그는
+   남지만 `fetch_channel()` 폴백은 없다. 로그로 실제 캐시 미스가 관측된 뒤 판단한다.
+3. **`reset_locations`는 전역 삭제** — `location:*` 전체를 지운다. 같은 Redis DB를
    다른 용도와 공유하지 않는다는 전제가 깔려 있다.
-5. **관측성 부족** — 로깅이 `on_ready` 한 곳뿐이다. 알림 전송 실패, 채널 미설정,
-   메시지 수정 실패는 모두 무음으로 처리된다.
-6. **테스트 부재** — `tests/`가 없다. `redis_client`와 `config._parse_alert_times`는
+4. **테스트 부재** — `tests/`가 없다. `config._parse_alert_times`와 `redis_client`는
    외부 의존이 얕아 테스트 착수 지점으로 적합하다.
-7. **`ALERT_TIMES` 파싱 검증 없음** — `9시` 같은 잘못된 값은 기동 시 `ValueError`로 죽는다.
-   실패 자체는 빠르지만 메시지가 친절하지 않다.
+5. **`members` 인텐트 미사용** — `Intents.default()`에 `members`가 없어
+   `guild.get_member()`가 대개 `None`을 반환하고, 임베드는 닉네임 대신 `<@id>` 멘션으로
+   렌더링된다. 임베드 안 멘션은 알림을 울리지 않으므로 동작상 문제는 없다.
+   닉네임으로 표시하려면 Discord 개발자 포털에서 특권 인텐트를 켜야 한다.
+6. **`tree.sync()`가 매 기동마다 호출된다** — 재시작이 잦으면 rate limit 대상이다.
+
+### 해결된 항목
+
+| 항목 | 조치 |
+|------|------|
+| DM에서 `location:None:*` 키 생성 | `@app_commands.guild_only()` 가드 |
+| 무음 실패 (관측성 부족) | 스킵·실패 지점별 로깅 + 길드 단위 예외 격리 |
+| `ALERT_TIMES` 파싱 검증 없음 | 형식·범위 검증 후 명확한 메시지로 기동 실패 |
+| 위치·닉네임 마크다운/개행 인젝션 | `_sanitize()` — 자르기 후 `escape_markdown()` |
+| 임베드 4096자 초과로 알림 전송 실패 | 입력 50자 제한 + description 4000자 예산 |
+| READY 이전 알림 회차 유실 | `before_loop` + `wait_until_ready()` |
+| 명령어 예외 시 사용자 무응답 | `@bot.tree.error` 전역 핸들러 |
+| 채널 변경 후 옛 채널 메시지를 갱신 | `set_guild_channel()`에서 stale alert 키 제거 |
+| SCAN 중 삭제된 키가 `None`으로 출력 | `get_all_locations()`에서 `None` 스킵 + 정렬 고정 |
+| 종료 시 Redis 커넥션 미정리 | `WauBot.close()`에서 `aclose()` |
 
 ## 12. 참고
 
