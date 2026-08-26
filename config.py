@@ -10,6 +10,9 @@ REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 REDIS_DB = int(os.getenv("REDIS_DB", "0"))
 
+# DEBUG로 올리면 discord.py의 rate limit 대기까지 로그에 남는다
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
 def _parse_alert_times(raw: str) -> list[tuple[int, int]]:
     """`"09:00,18:00"` 형태를 `[(9, 0), (18, 0)]`으로 파싱한다.
 

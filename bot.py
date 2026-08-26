@@ -7,7 +7,15 @@ from discord.ext import commands
 import config
 import redis_client
 
-logging.basicConfig(level=logging.INFO)
+# 인터랙션 지연을 구간별로 읽으려면 타임스탬프가 필요하다
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+# discord.http는 rate limit 대기를 DEBUG로 남긴다. 지연 원인이 라이브러리 내부일 때 필요하다
+logging.getLogger("discord.http").setLevel(
+    logging.DEBUG if config.LOG_LEVEL == "DEBUG" else logging.INFO
+)
 
 log = logging.getLogger(__name__)
 
@@ -82,4 +90,5 @@ async def on_app_command_error(
 
 
 if __name__ == "__main__":
-    bot.run(config.DISCORD_TOKEN)
+    # log_handler=None이 아니면 discord.py가 자체 핸들러를 붙여 모든 줄이 두 번 찍힌다
+    bot.run(config.DISCORD_TOKEN, log_handler=None)
