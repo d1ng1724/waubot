@@ -79,7 +79,17 @@ async def update_alert_message(guild: discord.Guild) -> None:
 
     locations = await redis_client.get_all_locations(guild.id)
     embed = _build_embed(guild, locations)
-    await message.edit(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    try:
+        await message.edit(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        # 이 함수는 /위치 처리 도중 호출된다. 여기서 예외가 새어 나가면
+        # 저장은 끝났는데 명령어가 오류로 끝난 것처럼 보인다
+        log.warning(
+            "알림 메시지 갱신 실패 - 수정 거부 (guild_id=%s, channel_id=%s, message_id=%s)",
+            guild.id,
+            channel_id,
+            message_id,
+        )
 
 
 class SchedulerCog(commands.Cog):
