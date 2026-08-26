@@ -46,7 +46,12 @@ async def clear_all_locations() -> None:
 
 
 async def set_guild_channel(guild_id: int, channel_id: int) -> None:
+    previous = await get_guild_channel(guild_id)
     await client.set(_channel_key(guild_id), channel_id)
+    # 채널이 바뀌면 이전 채널에 남은 알림 메시지 참조는 무효다.
+    # 지우지 않으면 이후 /위치가 옛 채널의 메시지를 계속 수정한다
+    if previous is not None and previous != channel_id:
+        await client.delete(_alert_message_key(guild_id))
 
 
 async def get_guild_channel(guild_id: int) -> int | None:
