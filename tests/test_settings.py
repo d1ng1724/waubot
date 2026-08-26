@@ -12,7 +12,8 @@ def interaction(make_guild):
     it = MagicMock()
     it.guild_id = 1
     it.guild = make_guild(1)
-    it.response.send_message = AsyncMock()
+    it.response.defer = AsyncMock()
+    it.followup.send = AsyncMock()
     return it
 
 
@@ -30,7 +31,7 @@ async def test_권한이_있으면_채널을_저장한다(fake_redis, interactio
     await SettingsCog.채널설정.callback(SettingsCog(MagicMock()), interaction, 채널(**전체_권한))
 
     assert await redis_client.get_guild_channel(1) == 555
-    assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
 
 
 @pytest.mark.parametrize(
@@ -48,7 +49,7 @@ async def test_권한이_없으면_저장하지_않고_이유를_알린다(fake_
     await SettingsCog.채널설정.callback(SettingsCog(MagicMock()), interaction, 채널(**권한))
 
     assert await redis_client.get_guild_channel(1) is None
-    assert 안내 in interaction.response.send_message.await_args.args[0]
+    assert 안내 in interaction.followup.send.await_args.args[0]
 
 
 def test_manage_guild_권한과_길드_전용이_선언돼_있다():
