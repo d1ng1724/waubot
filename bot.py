@@ -1,5 +1,8 @@
+import asyncio
 import logging
+import socket
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -22,47 +25,6 @@ log = logging.getLogger(__name__)
 intents = discord.Intents.default()
 
 
-class WauBot(commands.Bot):
-    def __init__(self):
-        super().__init__(command_prefix=commands.when_mentioned, intents=intents)
-
-    async def setup_hook(self):
-        await self.load_extension("cogs.location")
-        await self.load_extension("cogs.scheduler")
-        await self.load_extension("cogs.settings")
-        synced = await self.tree.sync()
-        # 명령어가 디스코드에 안 보일 때 원인이 동기화인지 권한 필터인지 구분할 근거가 된다
-        log.info("명령어 동기화 완료: %s", [c.name for c in synced])
-
-    async def close(self):
-        # 봇을 먼저 닫고 Redis 커넥션 풀을 정리한다. 순서를 바꾸면 종료 처리 중
-        # 남은 Redis 호출이 닫힌 풀에 걸린다
-        await super().close()
-        await redis_client.client.aclose()
-
-
-bot = WauBot()
-
-
-@bot.event
-async def on_interaction(interaction: discord.Interaction):
-    # 10062(Unknown interaction)는 콜백이 늦은 게 아니라 인터랙션이 늦게 도착해서 나기도 한다.
-    # 둘을 구분하려면 디스코드가 인터랙션을 만든 시각과 지금의 차이를 봐야 한다
-    delay = (discord.utils.utcnow() - interaction.created_at).total_seconds()
-    log.info(
-        "인터랙션 수신 (command=%s, 도착지연=%.2fs, 게이트웨이=%.2fs)",
-        interaction.command.name if interaction.command else "unknown",
-        delay,
-        bot.latency,
-    )
-
-
-@bot.event
-async def on_ready():
-    log.info("로그인 완료: %s (id=%s)", bot.user, bot.user.id)
-
-
-@bot.tree.error
 async def on_app_command_error(
     interaction: discord.Interaction, error: app_commands.AppCommandError
 ):
@@ -74,7 +36,7 @@ async def on_app_command_error(
         command,
         interaction.guild_id,
         (discord.utils.utcnow() - interaction.created_at).total_seconds(),
-        bot.latency,
+        interaction.client.latency,
         exc_info=error,
     )
 
@@ -89,6 +51,52 @@ async def on_app_command_error(
         log.warning("오류 안내 전송 실패 (command=%s)", command)
 
 
+class WauBot(commands.Bot):
+    def __init__(self, connector: aiohttp.BaseConnector):
+        super().__init__(
+            command_prefix=commands.when_mentioned,
+            intents=intents,
+            connector=connector,
+        )
+
+    async def setup_hook(self):
+        self.tree.error(on_app_command_error)
+        await self.load_extension("cogs.location")
+        await self.load_extension("cogs.scheduler")
+        await self.load_extension("cogs.settings")
+        synced = await self.tree.sync()
+        # 명령어가 디스코드에 안 보일 때 원인이 동기화인지 권한 필터인지 구분할 근거가 된다
+        log.info("명령어 동기화 완료: %s", [c.name for c in synced])
+
+    async def on_interaction(self, interaction: discord.Interaction):
+        # 10062(Unknown interaction)는 콜백이 늦은 게 아니라 인터랙션이 늦게 도착해서 나기도 한다.
+        # 둘을 구분하려면 디스코드가 인터랙션을 만든 시각과 지금의 차이를 봐야 한다
+        delay = (discord.utils.utcnow() - interaction.created_at).total_seconds()
+        log.info(
+            "인터랙션 수신 (command=%s, 도착지연=%.2fs, 게이트웨이=%.2fs)",
+            interaction.command.name if interaction.command else "unknown",
+            delay,
+            self.latency,
+        )
+
+    async def on_ready(self):
+        log.info("로그인 완료: %s (id=%s)", self.user, self.user.id)
+
+    async def close(self):
+        # 봇을 먼저 닫고 Redis 커넥션 풀을 정리한다. 순서를 바꾸면 종료 처리 중
+        # 남은 Redis 호출이 닫힌 풀에 걸린다
+        await super().close()
+        await redis_client.client.aclose()
+
+
+async def main():
+    # family를 비워 두면 aiohttp의 주소 선택 단계에서 커넥션 하나당 3초 이상이 샌다.
+    # 인터랙션 응답 기한이 3초라, 유휴 뒤 첫 defer가 그대로 10062로 죽는다.
+    # 디스코드는 IPv4로 충분히 붙으므로 AF_INET으로 고정한다
+    connector = aiohttp.TCPConnector(family=socket.AF_INET)
+    async with WauBot(connector) as bot:
+        await bot.start(config.DISCORD_TOKEN)
+
+
 if __name__ == "__main__":
-    # log_handler=None이 아니면 discord.py가 자체 핸들러를 붙여 모든 줄이 두 번 찍힌다
-    bot.run(config.DISCORD_TOKEN, log_handler=None)
+    asyncio.run(main())
