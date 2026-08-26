@@ -14,6 +14,25 @@ class SettingsCog(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
     async def 채널설정(self, interaction: discord.Interaction, 채널: discord.TextChannel):
+        # 권한을 확인하지 않으면 설정은 성공한 것처럼 보이고, 실패는 다음 알림 시각의
+        # 로그에만 남는다. 관리자가 그 자리에서 알 수 있도록 미리 막는다
+        permissions = 채널.permissions_for(interaction.guild.me)
+        missing = [
+            name
+            for name, granted in (
+                ("채널 보기", permissions.view_channel),
+                ("메시지 보내기", permissions.send_messages),
+                ("링크 첨부", permissions.embed_links),
+            )
+            if not granted
+        ]
+        if missing:
+            await interaction.response.send_message(
+                f"⚠️ {채널.mention}에 알림을 보낼 수 없습니다. 부족한 권한: {', '.join(missing)}",
+                ephemeral=True,
+            )
+            return
+
         await redis_client.set_guild_channel(interaction.guild_id, 채널.id)
         await interaction.response.send_message(
             f"✅ 알림 채널을 {채널.mention}으로 설정했습니다.", ephemeral=True
