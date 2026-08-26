@@ -40,7 +40,7 @@ waubot/
 ├── cogs/
 │   ├── location.py      # /위치 슬래시 명령어
 │   ├── settings.py      # /채널설정 슬래시 명령어 (manage_guild 권한)
-│   └── scheduler.py     # 정기 알림 + 자정 초기화 + 알림 메시지 갱신
+│   └── scheduler.py     # 정기 알림 + 자정 초기화 + 알림 메시지 갱신 + /알림 (administrator)
 ├── requirements.txt
 ├── requirements-dev.txt # pytest / pytest-asyncio / fakeredis
 ├── pytest.ini
@@ -94,13 +94,31 @@ waubot/
 
 ```
 SchedulerCog.send_locations()   # tasks.loop(time=[...])
-  └─ for guild in bot.guilds:
-       ├─ get_guild_channel()      → 없으면 skip
-       ├─ guild.get_channel()      → 캐시에 없으면 skip
-       ├─ get_all_locations()      → SCAN location:{guild_id}:*
-       ├─ channel.send(embed, allowed_mentions=none)
-       └─ set_alert_message()      → SET alert:{guild_id}:message = "{channel_id}:{message_id}"
+  └─ for guild in bot.guilds:        # 길드 단위 try — 하나가 실패해도 나머지는 계속
+       └─ send_alert(guild)
+            ├─ get_guild_channel()      → 없으면 AlertNotSent (정상 스킵)
+            ├─ guild.get_channel()      → 캐시에 없으면 AlertNotSent
+            ├─ get_all_locations()      → SCAN location:{guild_id}:*
+            ├─ channel.send(embed, allowed_mentions=none)
+            └─ set_alert_message()      → SET alert:{guild_id}:message = "{channel_id}:{message_id}"
 ```
+
+`AlertNotSent`는 "보낼 조건이 아님" 전용 예외다. `discord.Forbidden`·`RedisError` 같은 실제 장애는
+그대로 올라가 루프의 `except Exception`(정기 알림) 또는 `on_app_command_error`(`/알림`)가 처리한다.
+
+### 4-3b. 수동 알림 (`/알림`, 서버 관리자)
+
+```
+관리자: /알림
+  └─ SchedulerCog.알림()
+       ├─ interaction.user.guild_permissions.administrator → 아니면 거절 (ephemeral)
+       ├─ response.defer(ephemeral=True)
+       ├─ send_alert(guild)              ← 4-3과 완전히 동일한 경로
+       └─ followup.send("✅ 알림을 보냈습니다. {jump_url}", ephemeral=True)
+```
+
+`set_alert_message()`가 덮어써지므로 이후 `/위치`는 **수동으로 보낸 메시지**를 수정한다.
+직전 알림 메시지는 그 시점 상태로 남는다(정기 알림끼리도 같은 규칙).
 
 ### 4-4. 알림 메시지 갱신 (알림 발송 이후의 `/위치` 입력)
 
@@ -112,7 +130,7 @@ update_alert_message(guild)
   └─ message.edit(embed=최신 목록, allowed_mentions=none)
 ```
 
-즉 **하루에 생성되는 알림 메시지는 `ALERT_TIMES` 개수만큼**이고, 그 사이의 변경은 편집으로 반영된다.
+즉 **하루에 생성되는 알림 메시지는 `ALERT_TIMES` 개수 + `/알림` 호출 횟수**이고, 그 사이의 변경은 편집으로 반영된다.
 
 ### 4-5. 자정 초기화 (00:00 KST)
 
@@ -147,6 +165,7 @@ prefix로 분리한 설계다.
 |--------|----------|------|------|
 | `/위치` | `위치: Range[str, 1, 50]` — 현재 있는 곳 | 전원 | ephemeral |
 | `/채널설정` | `채널: TextChannel` | `manage_guild` | ephemeral (봇 전송 권한 미달 시 거절) |
+| `/알림` | 없음 | `administrator` (데코레이터 + 런타임 재검사) | ephemeral (전송한 메시지 링크) |
 
 설계 규칙 (신규 명령어 추가 시 준수):
 
@@ -217,7 +236,7 @@ pytest -k 인젝션                       # 이름으로 선택
 | `tests/conftest.py` | `fake_redis`(fakeredis로 `redis_client.client` 교체), `make_guild`, `member` 픽스처 |
 | `tests/test_config.py` | `_parse_alert_times` 형식·범위·빈 값 검증 |
 | `tests/test_redis_client.py` | 키 격리, 정렬, 순회 중 삭제 방어, 자정 초기화 범위, stale alert 키 |
-| `tests/test_scheduler.py` | `_sanitize` 인젝션 차단, 임베드 길이 예산, 알림 갱신 실패 내성, 길드별 실패 격리 |
+| `tests/test_scheduler.py` | `_sanitize` 인젝션 차단, 임베드 길이 예산, 알림 갱신 실패 내성, 길드별 실패 격리, `/알림` 관리자 검사·전송 경로 |
 | `tests/test_location.py` | `/위치` 저장·ephemeral 응답·알림 갱신 호출, 길이 제한 페이로드 |
 | `tests/test_settings.py` | `/채널설정` 권한 검증 분기, 권한 선언 |
 

@@ -65,7 +65,7 @@ redis_client.py         # 비동기 Redis 헬퍼 (set/get/clear)
 .gitattributes          # 줄바꿈 LF 고정 (로컬 core.autocrlf 설정을 무시)
 cogs/
   location.py           # /위치 슬래시 명령어 (Cog)
-  scheduler.py          # 정기 알림(send_locations) + 자정 초기화(reset_locations) tasks.loop
+  scheduler.py          # 정기 알림(send_locations) + 자정 초기화(reset_locations) tasks.loop + /알림 수동 전송
   settings.py           # /채널설정 슬래시 명령어 (Cog) — 길드별 알림 채널 지정
 ```
 
@@ -74,7 +74,8 @@ cogs/
 2. 서버 관리자가 `/채널설정 #채널` 입력 → `SettingsCog.채널설정()` → `redis_client.set_guild_channel()` → Redis `guild:{guild_id}:channel` 키에 저장 (알림을 받으려면 길드마다 최초 1회 필수)
 3. 매일 `ALERT_TIMES`에 지정된 시각마다(기본 09:00 KST, 콤마로 여러 시각 지정 가능) → `SchedulerCog.send_locations()` → 길드별로 `redis_client.get_guild_channel()`로 알림 채널 조회(미설정 시 스킵) → `redis_client.get_all_locations()` → Discord 임베드로 알림 전송 → 전송된 메시지를 `redis_client.set_alert_message()`로 Redis `alert:{guild_id}:message`에 기록
 4. 이후 같은 날 다시 `/위치`가 입력되면 → `LocationCog.위치()`가 `cogs.scheduler.update_alert_message()`를 호출 → `alert:{guild_id}:message`에 기록된 메시지를 최신 `get_all_locations()` 결과로 `edit()` (알림을 새로 보내지 않고 기존 메시지를 그 자리에서 갱신)
-5. 매일 자정(00:00 KST) → `SchedulerCog.reset_locations()` → `redis_client.clear_all_locations()` + `redis_client.clear_alert_messages()` → `location:*`, `alert:*` 키 일괄 삭제 (`guild:*:channel` 설정은 유지됨)
+5. 서버 관리자가 `/알림` 입력 → `SchedulerCog.알림()` → 3번과 같은 `send_alert()`를 즉시 호출 (정기 알림과 동일한 임베드·동일한 `alert:{guild_id}:message` 갱신)
+6. 매일 자정(00:00 KST) → `SchedulerCog.reset_locations()` → `redis_client.clear_all_locations()` + `redis_client.clear_alert_messages()` → `location:*`, `alert:*` 키 일괄 삭제 (`guild:*:channel` 설정은 유지됨)
 
 **멀티 길드 지원**: 키에 `guild_id`를 포함(`location:{guild_id}:{user_id}`)해 여러 서버의 데이터가 섞이지 않는다.
 
@@ -103,6 +104,8 @@ cogs/
 ## 슬래시 명령어 설계 규칙
 
 - 명령어명은 한글 단어 하나 (`/위치`)
+- 관리자 전용 명령어는 `@app_commands.default_permissions(...)`만으로 끝내지 말 것 — 서버 설정 > 연동에서
+  뒤집을 수 있으므로 본문에서 `interaction.user.guild_permissions`를 다시 확인한다 (`/알림` 참고)
 - 파라미터는 `@app_commands.describe`로 설명 추가
 - 개인 확인/에러 → `ephemeral=True`, 채널 알림 → `discord.Embed`
 - guild_id가 `None`인 DM 케이스를 항상 고려
