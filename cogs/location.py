@@ -19,8 +19,10 @@ class LocationCog(commands.Cog):
         # Discord 클라이언트 단에서 미리 잘라 준다. 여러 명이 등록해도 임베드 상한을 넘기지 않는다
         위치: app_commands.Range[str, 1, MAX_LOCATION_LENGTH],
     ):
+        # Redis 왕복이 3초를 넘기면 인터랙션 토큰이 만료되므로 응답 자리부터 잡는다
+        await interaction.response.defer(ephemeral=True)
         await redis_client.set_location(interaction.guild_id, interaction.user.id, 위치)
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"✅ 위치를 '{위치}'로 저장했습니다.", ephemeral=True
         )
         if interaction.guild is not None:

@@ -15,7 +15,8 @@ def interaction(make_guild):
     it.guild_id = 1
     it.user.id = 100
     it.guild = make_guild(1)
-    it.response.send_message = AsyncMock()
+    it.response.defer = AsyncMock()
+    it.followup.send = AsyncMock()
     return it
 
 
@@ -25,7 +26,7 @@ async def test_위치를_저장하고_본인에게만_확인을_보낸다(fake_r
     await LocationCog.위치.callback(LocationCog(MagicMock()), interaction, "도서실")
 
     assert await redis_client.get_all_locations(1) == {100: "도서실"}
-    assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
 
 
 async def test_저장_후_기존_알림_메시지를_갱신한다(fake_redis, interaction, monkeypatch):
