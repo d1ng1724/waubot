@@ -3,6 +3,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import redis_client
+from cogs.scheduler import update_alert_message
 
 
 class LocationCog(commands.Cog):
@@ -16,6 +17,8 @@ class LocationCog(commands.Cog):
         await interaction.response.send_message(
             f"✅ 위치를 '{위치}'로 저장했습니다.", ephemeral=True
         )
+        if interaction.guild is not None:
+            await update_alert_message(interaction.guild)
 
 
 async def setup(bot: commands.Bot):
