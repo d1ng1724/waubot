@@ -8,6 +8,7 @@ import config
 import redis_client
 
 TZ = ZoneInfo(config.TIMEZONE)
+ALERT_TIMES = [datetime.time(hour=hour, minute=minute, tzinfo=TZ) for hour, minute in config.ALERT_TIMES]
 
 
 class SchedulerCog(commands.Cog):
@@ -22,7 +23,7 @@ class SchedulerCog(commands.Cog):
         self.send_locations.cancel()
         self.reset_locations.cancel()
 
-    @tasks.loop(time=datetime.time(hour=config.ALERT_HOUR, minute=config.ALERT_MINUTE, tzinfo=TZ))
+    @tasks.loop(time=ALERT_TIMES)
     async def send_locations(self):
         for guild in self.bot.guilds:
             channel_id = await redis_client.get_guild_channel(guild.id)
