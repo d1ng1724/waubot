@@ -126,6 +126,12 @@ class SchedulerCog(commands.Cog):
             except Exception:
                 log.exception("알림 전송 실패 (guild_id=%s)", guild.id)
 
+    @send_locations.before_loop
+    async def _before_send_locations(self):
+        # cog_load()는 setup_hook 단계, 즉 READY 이전에 실행된다.
+        # 길드 캐시가 빈 상태로 알림 시각을 맞으면 아무 로그 없이 회차가 통째로 유실된다
+        await self.bot.wait_until_ready()
+
     @tasks.loop(time=datetime.time(hour=0, minute=0, tzinfo=TZ))
     async def reset_locations(self):
         # 초기화 실패로 루프가 죽으면 다음 날부터 전날 위치가 계속 남는다
