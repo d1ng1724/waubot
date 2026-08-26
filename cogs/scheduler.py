@@ -14,15 +14,38 @@ TZ = ZoneInfo(config.TIMEZONE)
 ALERT_TIMES = [datetime.time(hour=hour, minute=minute, tzinfo=TZ) for hour, minute in config.ALERT_TIMES]
 
 
+MAX_LOCATION_LENGTH = 50
+MAX_DISPLAY_NAME_LENGTH = 32
+# 임베드 description 상한은 4096자다. 말줄임 줄을 넣을 여유를 남겨 둔다
+_DESCRIPTION_BUDGET = 4000
+
+
+def _sanitize(text: str, limit: int) -> str:
+    """사용자가 제어하는 문자열을 임베드에 넣기 전에 정규화한다.
+
+    개행·연속 공백을 접어 다른 사람의 줄을 위조하지 못하게 하고, 길이를 자른 뒤
+    마크다운을 이스케이프한다(자르기가 먼저여야 이스케이프 백슬래시가 끊기지 않는다).
+    """
+    collapsed = " ".join(text.split())[:limit]
+    return discord.utils.escape_markdown(collapsed)
+
+
 def _build_embed(guild: discord.Guild, locations: dict[int, str]) -> discord.Embed:
     if not locations:
         description = "아직 위치를 등록한 사람이 없습니다."
     else:
         lines = []
+        used = 0
         for user_id, location in locations.items():
             member = guild.get_member(user_id)
-            name = member.display_name if member else f"<@{user_id}>"
-            lines.append(f"**{name}** - {location}")
+            name = _sanitize(member.display_name, MAX_DISPLAY_NAME_LENGTH) if member else f"<@{user_id}>"
+            line = f"**{name}** - {_sanitize(location, MAX_LOCATION_LENGTH)}"
+            # 한 줄이라도 상한을 넘기면 전송 자체가 400으로 실패하므로 잘라서라도 보낸다
+            if used + len(line) + 1 > _DESCRIPTION_BUDGET:
+                lines.append(f"… 외 {len(locations) - len(lines)}명")
+                break
+            lines.append(line)
+            used += len(line) + 1
         description = "\n".join(lines)
 
     return discord.Embed(title="📍 현재 위치 알림", description=description)
