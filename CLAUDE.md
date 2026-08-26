@@ -64,17 +64,18 @@ cogs/
 **데이터 흐름**:
 1. 사용자가 `/위치 도서실` 입력 → `LocationCog.위치()` → `redis_client.set_location()` → Redis `location:{guild_id}:{user_id}` 키에 저장
 2. 서버 관리자가 `/채널설정 #채널` 입력 → `SettingsCog.채널설정()` → `redis_client.set_guild_channel()` → Redis `guild:{guild_id}:channel` 키에 저장 (알림을 받으려면 길드마다 최초 1회 필수)
-3. 매일 `ALERT_HOUR:ALERT_MINUTE`(기본 09:00 KST) → `SchedulerCog.send_locations()` → 길드별로 `redis_client.get_guild_channel()`로 알림 채널 조회(미설정 시 스킵) → `redis_client.get_all_locations()` → Discord 임베드로 알림
-4. 매일 자정(00:00 KST) → `SchedulerCog.reset_locations()` → `redis_client.clear_all_locations()` → `location:*` 키 일괄 삭제 (`guild:*:channel` 설정은 유지됨)
+3. 매일 `ALERT_TIMES`에 지정된 시각마다(기본 09:00 KST, 콤마로 여러 시각 지정 가능) → `SchedulerCog.send_locations()` → 길드별로 `redis_client.get_guild_channel()`로 알림 채널 조회(미설정 시 스킵) → `redis_client.get_all_locations()` → Discord 임베드로 알림 전송 → 전송된 메시지를 `redis_client.set_alert_message()`로 Redis `alert:{guild_id}:message`에 기록
+4. 이후 같은 날 다시 `/위치`가 입력되면 → `LocationCog.위치()`가 `cogs.scheduler.update_alert_message()`를 호출 → `alert:{guild_id}:message`에 기록된 메시지를 최신 `get_all_locations()` 결과로 `edit()` (알림을 새로 보내지 않고 기존 메시지를 그 자리에서 갱신)
+5. 매일 자정(00:00 KST) → `SchedulerCog.reset_locations()` → `redis_client.clear_all_locations()` + `redis_client.clear_alert_messages()` → `location:*`, `alert:*` 키 일괄 삭제 (`guild:*:channel` 설정은 유지됨)
 
 **멀티 길드 지원**: 키에 `guild_id`를 포함(`location:{guild_id}:{user_id}`)해 여러 서버의 데이터가 섞이지 않는다.
 
 ## Redis 키 규칙
 
-- 형식: `{도메인}:{guild_id}:{user_id}` (영구 설정성 데이터는 `{도메인}:{guild_id}` 형태도 허용, 예: `guild:{guild_id}:channel`)
-- 현재 도메인: `location`(자정 초기화 대상), `guild`(채널 설정, 영구 유지)
+- 형식: `{도메인}:{guild_id}:{user_id}` (길드 단위 데이터는 `{도메인}:{guild_id}:{서브키}` 형태도 허용, 예: `guild:{guild_id}:channel`, `alert:{guild_id}:message`)
+- 현재 도메인: `location`(자정 초기화 대상), `alert`(발송된 알림 메시지 참조, 자정 초기화 대상), `guild`(채널 설정, 영구 유지)
 - `KEYS` 사용 금지 — 항상 `scan_iter(match=...)`로 패턴 조회
-- 자정 초기화는 `location:*`만 대상으로 한다 — `guild:*` 등 영구 데이터는 별도 prefix로 분리해 초기화에서 제외한다
+- 자정 초기화는 `location:*`, `alert:*`만 대상으로 한다 — `guild:*` 등 영구 데이터는 별도 prefix로 분리해 초기화에서 제외한다
 
 ## 환경변수
 
@@ -84,9 +85,8 @@ cogs/
 | `REDIS_HOST` | — | `localhost` | Redis 호스트 (Docker: `redis`) |
 | `REDIS_PORT` | — | `6379` | Redis 포트 |
 | `REDIS_DB` | — | `0` | Redis DB 번호 |
-| `ALERT_HOUR` | — | `9` | 알림 시각(시) |
-| `ALERT_MINUTE` | — | `0` | 알림 시각(분) |
-| `TIMEZONE` | — | `Asia/Seoul` | 시간대 |
+| `ALERT_TIMES` | — | `09:00` | 알림 시각(들), `HH:MM` 콤마 구분으로 하루 여러 번 지정 가능 (예: `09:00,18:00`) |
+| `TIMEZONE` | — | `Asia/Seoul` | 시간대 (모든 `ALERT_TIMES`에 공통 적용) |
 
 `.env.example`을 복사해 `.env`를 만든다. `.env`는 커밋하지 않는다.
 
