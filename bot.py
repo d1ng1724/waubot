@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import config
+import redis_client
 
 logging.basicConfig(level=logging.INFO)
 
@@ -22,6 +23,12 @@ class WauBot(commands.Bot):
         await self.load_extension("cogs.scheduler")
         await self.load_extension("cogs.settings")
         await self.tree.sync()
+
+    async def close(self):
+        # 봇을 먼저 닫고 Redis 커넥션 풀을 정리한다. 순서를 바꾸면 종료 처리 중
+        # 남은 Redis 호출이 닫힌 풀에 걸린다
+        await super().close()
+        await redis_client.client.aclose()
 
 
 bot = WauBot()
