@@ -1,4 +1,5 @@
 import datetime
+import logging
 from zoneinfo import ZoneInfo
 
 import discord
@@ -6,6 +7,8 @@ from discord.ext import commands, tasks
 
 import config
 import redis_client
+
+log = logging.getLogger(__name__)
 
 TZ = ZoneInfo(config.TIMEZONE)
 ALERT_TIMES = [datetime.time(hour=hour, minute=minute, tzinfo=TZ) for hour, minute in config.ALERT_TIMES]
@@ -33,11 +36,22 @@ async def update_alert_message(guild: discord.Guild) -> None:
     channel_id, message_id = ref
     channel = guild.get_channel(channel_id)
     if channel is None:
+        log.warning(
+            "알림 메시지 갱신 실패 - 채널을 찾을 수 없음 (guild_id=%s, channel_id=%s)",
+            guild.id,
+            channel_id,
+        )
         return
 
     try:
         message = await channel.fetch_message(message_id)
     except (discord.NotFound, discord.Forbidden):
+        log.warning(
+            "알림 메시지 갱신 실패 - 메시지 조회 불가 (guild_id=%s, channel_id=%s, message_id=%s)",
+            guild.id,
+            channel_id,
+            message_id,
+        )
         return
 
     locations = await redis_client.get_all_locations(guild.id)
@@ -60,22 +74,44 @@ class SchedulerCog(commands.Cog):
     @tasks.loop(time=ALERT_TIMES)
     async def send_locations(self):
         for guild in self.bot.guilds:
-            channel_id = await redis_client.get_guild_channel(guild.id)
-            if channel_id is None:
-                continue
-            channel = guild.get_channel(channel_id)
-            if channel is None:
-                continue
+            # 한 길드의 실패가 나머지 길드와 이후 회차까지 막지 않도록 길드 단위로 격리한다
+            try:
+                channel_id = await redis_client.get_guild_channel(guild.id)
+                if channel_id is None:
+                    log.debug("알림 채널 미설정으로 건너뜀 (guild_id=%s)", guild.id)
+                    continue
+                channel = guild.get_channel(channel_id)
+                if channel is None:
+                    log.warning(
+                        "알림 전송 건너뜀 - 채널을 찾을 수 없음 (guild_id=%s, channel_id=%s)",
+                        guild.id,
+                        channel_id,
+                    )
+                    continue
 
-            locations = await redis_client.get_all_locations(guild.id)
-            embed = _build_embed(guild, locations)
-            message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-            await redis_client.set_alert_message(guild.id, channel.id, message.id)
+                locations = await redis_client.get_all_locations(guild.id)
+                embed = _build_embed(guild, locations)
+                message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+                await redis_client.set_alert_message(guild.id, channel.id, message.id)
+                log.info(
+                    "알림 전송 완료 (guild_id=%s, channel_id=%s, message_id=%s, count=%d)",
+                    guild.id,
+                    channel.id,
+                    message.id,
+                    len(locations),
+                )
+            except Exception:
+                log.exception("알림 전송 실패 (guild_id=%s)", guild.id)
 
     @tasks.loop(time=datetime.time(hour=0, minute=0, tzinfo=TZ))
     async def reset_locations(self):
-        await redis_client.clear_all_locations()
-        await redis_client.clear_alert_messages()
+        # 초기화 실패로 루프가 죽으면 다음 날부터 전날 위치가 계속 남는다
+        try:
+            await redis_client.clear_all_locations()
+            await redis_client.clear_alert_messages()
+            log.info("위치·알림 메시지 초기화 완료")
+        except Exception:
+            log.exception("위치·알림 메시지 초기화 실패")
 
 
 async def setup(bot: commands.Bot):
