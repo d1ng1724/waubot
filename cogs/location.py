@@ -12,6 +12,7 @@ class LocationCog(commands.Cog):
 
     @app_commands.command(name="위치", description="현재 위치를 저장합니다")
     @app_commands.describe(위치="현재 있는 곳 (예: 도서실)")
+    @app_commands.guild_only()
     async def 위치(self, interaction: discord.Interaction, 위치: str):
         await redis_client.set_location(interaction.guild_id, interaction.user.id, 위치)
         await interaction.response.send_message(

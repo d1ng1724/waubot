@@ -12,6 +12,7 @@ class SettingsCog(commands.Cog):
     @app_commands.command(name="채널설정", description="위치 알림을 받을 채널을 설정합니다")
     @app_commands.describe(채널="알림을 받을 채널")
     @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
     async def 채널설정(self, interaction: discord.Interaction, 채널: discord.TextChannel):
         await redis_client.set_guild_channel(interaction.guild_id, 채널.id)
         await interaction.response.send_message(
