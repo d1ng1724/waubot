@@ -55,6 +55,7 @@ git ls-files | grep -x ".env"   # 결과 있으면 즉시 조치
 bot.py                  # WauBot 초기화, cog 로드, 전역 명령어 동기화(tree.sync)
 config.py               # 환경변수 로드 (dotenv) — 모든 설정값의 단일 진입점
 redis_client.py         # 비동기 Redis 헬퍼 (set/get/clear)
+.gitattributes          # 줄바꿈 LF 고정 (로컬 core.autocrlf 설정을 무시)
 cogs/
   location.py           # /위치 슬래시 명령어 (Cog)
   scheduler.py          # 정기 알림(send_locations) + 자정 초기화(reset_locations) tasks.loop
@@ -85,7 +86,7 @@ cogs/
 | `REDIS_HOST` | — | `localhost` | Redis 호스트 (Docker: `redis`) |
 | `REDIS_PORT` | — | `6379` | Redis 포트 |
 | `REDIS_DB` | — | `0` | Redis DB 번호 |
-| `ALERT_TIMES` | — | `09:00` | 알림 시각(들), `HH:MM` 콤마 구분으로 하루 여러 번 지정 가능 (예: `09:00,18:00`) |
+| `ALERT_TIMES` | — | `09:00` | 알림 시각(들), `HH:MM` 콤마 구분 (예: `09:00,18:00`). 형식·범위를 검증하며 잘못되면 기동 실패 |
 | `TIMEZONE` | — | `Asia/Seoul` | 시간대 (모든 `ALERT_TIMES`에 공통 적용) |
 
 `.env.example`을 복사해 `.env`를 만든다. `.env`는 커밋하지 않는다.
@@ -98,7 +99,10 @@ cogs/
 - 파라미터는 `@app_commands.describe`로 설명 추가
 - 개인 확인/에러 → `ephemeral=True`, 채널 알림 → `discord.Embed`
 - guild_id가 `None`인 DM 케이스를 항상 고려
-- 알림 메시지 전송 시 사용자 입력값에 의한 멘션 차단: `allowed_mentions=discord.AllowedMentions.none()`
+- 사용자 입력을 채널에 출력할 때는 **둘 다** 적용한다 — `allowed_mentions=discord.AllowedMentions.none()`(멘션)과
+  `cogs.scheduler._sanitize()`(개행·연속 공백 접기 + `discord.utils.escape_markdown()`, 마크다운).
+  전자만으로는 볼드·개행을 이용한 다른 사람 줄 위조를 막지 못한다
+- 채널에 누적 출력되는 입력값은 `app_commands.Range`로 길이를 제한한다 (임베드 `description` 상한 4096자)
 - 3초 초과 작업은 `interaction.response.defer()` 후 `followup.send()`
 
 ## 커밋 컨벤션
@@ -127,6 +131,6 @@ cogs/
 
 명령어/스케줄러 변경 시 확인:
 - 토큰·시크릿이 코드에 직접 박혀있지 않은가 (`config.py`를 통해서만 로드)
-- 사용자 입력값이 멘션·마크다운 인젝션 없이 출력되는가
+- 사용자 입력값이 멘션·마크다운 인젝션 없이 출력되는가 (`AllowedMentions.none()` + `_sanitize()`)
 - Redis 포트가 외부에 불필요하게 노출되어 있지 않은가 (현재 docker-compose에서 `ports` 없음)
 - `Dockerfile`이 비루트 사용자(`appuser`)로 실행되는가
