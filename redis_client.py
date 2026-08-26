@@ -29,9 +29,14 @@ async def set_location(guild_id: int, user_id: int, location: str) -> None:
 async def get_all_locations(guild_id: int) -> dict[int, str]:
     locations: dict[int, str] = {}
     async for key in client.scan_iter(match=f"location:{guild_id}:*"):
-        user_id = int(key.rsplit(":", 1)[1])
-        locations[user_id] = await client.get(key)
-    return locations
+        value = await client.get(key)
+        # SCAN 순회 도중 자정 초기화가 끼어들면 키가 사라져 None이 온다.
+        # 그대로 담으면 임베드에 "이름 - None"이 찍힌다
+        if value is None:
+            continue
+        locations[int(key.rsplit(":", 1)[1])] = value
+    # SCAN 순서는 비결정적이다. 정렬하지 않으면 알림을 갱신할 때마다 줄 순서가 뒤바뀐다
+    return dict(sorted(locations.items()))
 
 
 async def clear_all_locations() -> None:
