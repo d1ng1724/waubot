@@ -1,0 +1,5 @@
+# 저장소 표준 줄바꿈은 LF로 고정한다.
+# 개발자 로컬의 core.autocrlf 설정과 무관하게 인덱스·워킹 트리 모두 LF를 유지해
+# "LF will be replaced by CRLF" 경고와 줄바꿈만 바뀐 diff를 없앤다.
+# Docker 이미지(linux)에서 그대로 실행되는 .sh / .py 에 특히 중요하다.
+* text=auto eol=lf
