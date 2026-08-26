@@ -37,6 +37,19 @@ bot = WauBot()
 
 
 @bot.event
+async def on_interaction(interaction: discord.Interaction):
+    # 10062(Unknown interaction)는 콜백이 늦은 게 아니라 인터랙션이 늦게 도착해서 나기도 한다.
+    # 둘을 구분하려면 디스코드가 인터랙션을 만든 시각과 지금의 차이를 봐야 한다
+    delay = (discord.utils.utcnow() - interaction.created_at).total_seconds()
+    log.info(
+        "인터랙션 수신 (command=%s, 도착지연=%.2fs, 게이트웨이=%.2fs)",
+        interaction.command.name if interaction.command else "unknown",
+        delay,
+        bot.latency,
+    )
+
+
+@bot.event
 async def on_ready():
     log.info("로그인 완료: %s (id=%s)", bot.user, bot.user.id)
 
@@ -49,9 +62,11 @@ async def on_app_command_error(
     # 원인은 로그로 남기고, 사용자에게는 내부 정보를 노출하지 않는 안내만 보낸다
     command = interaction.command.name if interaction.command else "unknown"
     log.error(
-        "명령어 실행 실패 (command=%s, guild_id=%s)",
+        "명령어 실행 실패 (command=%s, guild_id=%s, 경과=%.2fs, 게이트웨이=%.2fs)",
         command,
         interaction.guild_id,
+        (discord.utils.utcnow() - interaction.created_at).total_seconds(),
+        bot.latency,
         exc_info=error,
     )
 
