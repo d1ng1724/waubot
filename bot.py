@@ -22,7 +22,9 @@ class WauBot(commands.Bot):
         await self.load_extension("cogs.location")
         await self.load_extension("cogs.scheduler")
         await self.load_extension("cogs.settings")
-        await self.tree.sync()
+        synced = await self.tree.sync()
+        # 명령어가 디스코드에 안 보일 때 원인이 동기화인지 권한 필터인지 구분할 근거가 된다
+        log.info("명령어 동기화 완료: %s", [c.name for c in synced])
 
     async def close(self):
         # 봇을 먼저 닫고 Redis 커넥션 풀을 정리한다. 순서를 바꾸면 종료 처리 중
