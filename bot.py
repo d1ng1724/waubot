@@ -123,12 +123,37 @@ class WauBot(commands.Bot):
         await redis_client.client.aclose()
 
 
+async def _probe():
+    """봇과 같은 프로세스에서 새 커넥션 비용을 잰다.
+
+    별도 프로세스로 잰 값과 봇 안에서 관측되는 값이 어긋나 원인을 좁힐 수 없었다.
+    """
+    for label, family in (("기본", 0), ("ipv4", socket.AF_INET)):
+        for _ in range(2):
+            conn = aiohttp.TCPConnector(family=family)
+            started = time.monotonic()
+            try:
+                async with aiohttp.ClientSession(connector=conn) as session:
+                    async with session.get("https://discord.com/api/v10/gateway") as r:
+                        await r.read()
+                log.info("probe %-4s %.2fs", label, time.monotonic() - started)
+            except Exception as e:
+                log.info("probe %-4s 실패 %.2fs %s", label, time.monotonic() - started, e)
+
+
 async def main():
     # family를 비워 두면 aiohttp의 주소 선택 단계에서 커넥션 하나당 3초 이상이 샌다.
     # 인터랙션 응답 기한이 3초라, 유휴 뒤 첫 defer가 그대로 10062로 죽는다.
     # 디스코드는 IPv4로 충분히 붙으므로 AF_INET으로 고정한다
     connector = aiohttp.TCPConnector(family=socket.AF_INET)
+    if config.LOG_LEVEL == "DEBUG":
+        await _probe()
     async with WauBot(connector) as bot:
+        log.info(
+            "커넥터 적용 확인: family=%s, 동일객체=%s",
+            getattr(bot.http.connector, "_family", "없음"),
+            bot.http.connector is connector,
+        )
         await bot.start(config.DISCORD_TOKEN)
 
 
