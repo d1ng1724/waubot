@@ -42,6 +42,9 @@ waubot/
 │   ├── settings.py      # /채널설정 슬래시 명령어 (manage_guild 권한)
 │   └── scheduler.py     # 정기 알림 + 자정 초기화 + 알림 메시지 갱신
 ├── requirements.txt
+├── requirements-dev.txt # pytest / pytest-asyncio / fakeredis
+├── pytest.ini
+├── tests/               # pytest 스위트 (fakeredis + unittest.mock)
 ├── Dockerfile           # 비루트(appuser) 실행
 ├── docker-compose.yml   # redis healthcheck + 볼륨 영속화
 ├── .env.example
@@ -203,14 +206,23 @@ compose 구성 포인트:
 ### 테스트
 
 ```bash
-pytest -v                                            # 전체
-pytest tests/test_redis_client.py                    # 파일 단위
-pytest tests/test_redis_client.py::test_set_location # 함수 단위
+pip install -r requirements-dev.txt   # dev 의존성 (pytest / pytest-asyncio / fakeredis)
+pytest                                # 전체
+pytest tests/test_scheduler.py        # 파일 단위
+pytest -k 인젝션                       # 이름으로 선택
 ```
 
-현재 리포지토리에 `tests/` 디렉터리는 없다. 추가할 때는 `pytest`, `pytest-asyncio`를
-dev 의존성으로 넣고, Redis 의존 코드는 `fakeredis`로, discord.py 객체는
-`unittest.mock`으로 격리한다.
+| 파일 | 다루는 것 |
+|------|-----------|
+| `tests/conftest.py` | `fake_redis`(fakeredis로 `redis_client.client` 교체), `make_guild`, `member` 픽스처 |
+| `tests/test_config.py` | `_parse_alert_times` 형식·범위·빈 값 검증 |
+| `tests/test_redis_client.py` | 키 격리, 정렬, 순회 중 삭제 방어, 자정 초기화 범위, stale alert 키 |
+| `tests/test_scheduler.py` | `_sanitize` 인젝션 차단, 임베드 길이 예산, 알림 갱신 실패 내성, 길드별 실패 격리 |
+| `tests/test_location.py` | `/위치` 저장·ephemeral 응답·알림 갱신 호출, 길이 제한 페이로드 |
+| `tests/test_settings.py` | `/채널설정` 권한 검증 분기, 권한 선언 |
+
+외부 의존(Redis·Discord)은 전부 대체되므로 네트워크나 토큰 없이 돌아간다.
+`pytest.ini`가 `asyncio_mode = auto`를 켜 두어 async 테스트에 마커가 필요 없다.
 
 ## 9. 보안 체크포인트
 
@@ -261,8 +273,8 @@ git ls-files | grep -x ".env"     # 결과가 나오면 즉시 조치
    남지만 `fetch_channel()` 폴백은 없다. 로그로 실제 캐시 미스가 관측된 뒤 판단한다.
 3. **`reset_locations`는 전역 삭제** — `location:*` 전체를 지운다. 같은 Redis DB를
    다른 용도와 공유하지 않는다는 전제가 깔려 있다.
-4. **테스트 부재** — `tests/`가 없다. `config._parse_alert_times`와 `redis_client`는
-   외부 의존이 얕아 테스트 착수 지점으로 적합하다.
+4. **`send_locations`의 순차 전송** — 길드를 순차로 돌며 전송한다. 길드 수가 늘면
+   회차 하나가 길어진다. 현 규모에서는 문제되지 않는다.
 5. **`members` 인텐트 미사용** — `Intents.default()`에 `members`가 없어
    `guild.get_member()`가 대개 `None`을 반환하고, 임베드는 닉네임 대신 `<@id>` 멘션으로
    렌더링된다. 임베드 안 멘션은 알림을 울리지 않으므로 동작상 문제는 없다.
@@ -283,6 +295,7 @@ git ls-files | grep -x ".env"     # 결과가 나오면 즉시 조치
 | 채널 변경 후 옛 채널 메시지를 갱신 | `set_guild_channel()`에서 stale alert 키 제거 |
 | SCAN 중 삭제된 키가 `None`으로 출력 | `get_all_locations()`에서 `None` 스킵 + 정렬 고정 |
 | 종료 시 Redis 커넥션 미정리 | `WauBot.close()`에서 `aclose()` |
+| 테스트 부재 | pytest 스위트 추가 (fakeredis + unittest.mock) |
 
 ## 12. 참고
 

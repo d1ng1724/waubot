@@ -34,12 +34,19 @@ docker compose logs -f bot
 ### 테스트
 
 ```bash
-pytest -v                                                          # 전체
+pip install -r requirements-dev.txt                                # dev 의존성
+pytest                                                             # 전체
 pytest tests/test_redis_client.py                                  # 파일 단위
-pytest tests/test_redis_client.py::test_set_location               # 함수 단위
+pytest tests/test_redis_client.py -k 정렬                           # 이름으로 선택
 ```
 
-테스트가 없는 상태라면 `pytest`, `pytest-asyncio`를 dev 의존성으로 추가한 뒤 작성한다. Redis 의존 코드는 `fakeredis`로 격리하고, discord.py 객체는 `unittest.mock`으로 스텁 처리한다.
+작성 규칙:
+
+- Redis 의존 코드는 `fake_redis` 픽스처로 격리한다 — `redis_client.client`를 `fakeredis`로 교체하므로 cog까지 함께 격리된다
+- discord.py 객체는 `unittest.mock`으로 스텁 처리하고, 길드는 `make_guild` 픽스처를 쓴다 (`get_member`가 기본 `None` — members 인텐트 없는 운영 상황과 동일)
+- 슬래시 명령어는 `Cog.명령어.callback(cog, interaction, ...)`, `tasks.loop`는 `Cog.루프.coro(cog)`로 직접 호출한다
+- 명령어 옵션 제약은 내부 속성이 아니라 `to_dict(tree)` 페이로드로 검증한다 (`Range[str]`은 `min_value`에 저장되지만 `min_length`로 전송된다)
+- `tests/conftest.py`가 `DISCORD_TOKEN`을 먼저 채우므로 개발자의 `.env` 유무와 무관하게 돌아간다
 
 ### 보안 검증
 
