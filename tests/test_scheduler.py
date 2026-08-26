@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import discord
 import pytest
+from discord import app_commands
 
 import redis_client
 from cogs.scheduler import SchedulerCog, _build_embed, _sanitize, update_alert_message
@@ -9,6 +10,18 @@ from cogs.scheduler import SchedulerCog, _build_embed, _sanitize, update_alert_m
 
 def _http_error(exc_type, status):
     return exc_type(Mock(status=status, reason="테스트"), "테스트")
+
+
+def _interaction(guild, *, administrator=True):
+    """/알림 호출용 Interaction 스텁."""
+    interaction = MagicMock()
+    interaction.guild = guild
+    interaction.guild_id = guild.id
+    interaction.user.guild_permissions.administrator = administrator
+    interaction.response.send_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
 
 
 # ---------------------------------------------------------------- _sanitize
@@ -187,3 +200,112 @@ async def test_초기화가_실패해도_루프가_죽지_않는다(fake_redis, 
         redis_client, "clear_all_locations", AsyncMock(side_effect=RuntimeError("redis down"))
     )
     await SchedulerCog.reset_locations.coro(SchedulerCog(MagicMock()))
+
+
+# --------------------------------------------------------------------- /알림
+
+async def test_수동_알림은_정기_알림과_같은_임베드를_보낸다(fake_redis, make_guild):
+    await redis_client.set_guild_channel(1, 555)
+    await redis_client.set_location(1, 100, "도서실")
+    채널 = MagicMock(id=555, send=AsyncMock(return_value=MagicMock(id=999, jump_url="http://x")))
+    guild = make_guild(1)
+    guild.get_channel.return_value = 채널
+    interaction = _interaction(guild)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    kwargs = 채널.send.await_args.kwargs
+    assert kwargs["embed"].description == "**<@100>** - 도서실"
+    assert kwargs["allowed_mentions"].users is False
+    assert await redis_client.get_alert_message(1) == (555, 999)
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
+
+
+async def test_관리자가_아니면_전송하지_않는다(fake_redis, make_guild):
+    # default_permissions는 서버 설정에서 뒤집힐 수 있다. 런타임 검사가 없으면 아무나 보낸다
+    await redis_client.set_guild_channel(1, 555)
+    채널 = MagicMock(id=555, send=AsyncMock())
+    guild = make_guild(1)
+    guild.get_channel.return_value = 채널
+    interaction = _interaction(guild, administrator=False)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    채널.send.assert_not_awaited()
+    args, kwargs = interaction.response.send_message.await_args
+    assert "관리자" in args[0]
+    assert kwargs["ephemeral"] is True
+
+
+async def test_채널_미설정이면_설정을_안내한다(fake_redis, make_guild):
+    guild = make_guild(1)
+    interaction = _interaction(guild)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    guild.get_channel.assert_not_called()
+    assert "/채널설정" in interaction.followup.send.await_args.args[0]
+
+
+async def test_채널이_사라졌으면_안내한다(fake_redis, make_guild):
+    await redis_client.set_guild_channel(1, 555)
+    guild = make_guild(1)
+    guild.get_channel.return_value = None
+    interaction = _interaction(guild)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    assert "/채널설정" in interaction.followup.send.await_args.args[0]
+    assert await redis_client.get_alert_message(1) is None
+
+
+async def test_전송_권한이_없으면_안내한다(fake_redis, make_guild):
+    await redis_client.set_guild_channel(1, 555)
+    채널 = MagicMock(id=555, send=AsyncMock(side_effect=_http_error(discord.Forbidden, 403)))
+    guild = make_guild(1)
+    guild.get_channel.return_value = 채널
+    interaction = _interaction(guild)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    assert "권한" in interaction.followup.send.await_args.args[0]
+    assert await redis_client.get_alert_message(1) is None
+
+
+async def test_등록자가_없어도_안내_임베드를_보낸다(fake_redis, make_guild):
+    await redis_client.set_guild_channel(1, 555)
+    채널 = MagicMock(id=555, send=AsyncMock(return_value=MagicMock(id=999, jump_url="http://x")))
+    guild = make_guild(1)
+    guild.get_channel.return_value = 채널
+    interaction = _interaction(guild)
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), interaction)
+
+    embed = 채널.send.await_args.kwargs["embed"]
+    assert embed.description == "아직 위치를 등록한 사람이 없습니다."
+
+
+async def test_수동_알림_이후_위치_갱신은_새_메시지를_수정한다(fake_redis, make_guild):
+    # 참조를 덮어쓰지 않으면 /위치가 예전 메시지를 계속 고친다
+    await redis_client.set_guild_channel(1, 555)
+    await redis_client.set_alert_message(1, 555, 111)
+    채널 = MagicMock(id=555, send=AsyncMock(return_value=MagicMock(id=999, jump_url="http://x")))
+    guild = make_guild(1)
+    guild.get_channel.return_value = 채널
+
+    await SchedulerCog.알림.callback(SchedulerCog(MagicMock()), _interaction(guild))
+
+    assert await redis_client.get_alert_message(1) == (555, 999)
+
+
+def test_관리자_권한이_디스코드에_실제로_전달된다():
+    # 내부 속성이 아니라 실제 전송 페이로드를 확인한다
+    tree = app_commands.CommandTree(discord.Client(intents=discord.Intents.none()))
+    payload = SchedulerCog.알림.to_dict(tree)
+
+    assert int(payload["default_member_permissions"]) == discord.Permissions(administrator=True).value
+    assert payload.get("options", []) == []
+
+
+def test_DM에서는_사용할_수_없다():
+    assert SchedulerCog.알림.guild_only is True
