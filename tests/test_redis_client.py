@@ -17,10 +17,23 @@ async def test_길드별로_데이터가_섞이지_않는다():
     assert await redis_client.get_all_locations(2) == {100: "체육관"}
 
 
-async def test_조회_결과는_user_id_순으로_정렬된다():
-    # SCAN 순서는 비결정적이다. 정렬이 없으면 갱신할 때마다 줄 순서가 뒤바뀐다
-    for user_id in (300, 100, 200):
+async def test_조회_결과는_SCAN_순서와_무관하게_정렬된다(fake_redis, monkeypatch):
+    # SCAN 순서는 비결정적이다. 정렬이 없으면 알림을 갱신할 때마다 줄 순서가 뒤바뀐다.
+    # fakeredis는 마침 정렬된 순서를 돌려주므로, 일부러 역순으로 흘려보내 정렬을 검증한다
+    for user_id in (100, 200, 300):
         await redis_client.set_location(1, user_id, f"방{user_id}")
+
+    원래_scan = fake_redis.scan_iter
+
+    def 역순_scan(match=None):
+        async def _generator():
+            keys = [key async for key in 원래_scan(match=match)]
+            for key in sorted(keys, reverse=True):
+                yield key
+
+        return _generator()
+
+    monkeypatch.setattr(fake_redis, "scan_iter", 역순_scan)
     assert list(await redis_client.get_all_locations(1)) == [100, 200, 300]
 
 
