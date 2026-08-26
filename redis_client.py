@@ -7,6 +7,10 @@ client = redis.Redis(
     port=config.REDIS_PORT,
     db=config.REDIS_DB,
     decode_responses=True,
+    # 타임아웃이 없으면 Redis가 응답하지 않을 때 명령어가 무한정 매달린다.
+    # 인터랙션 기한(3초)보다는 길게, 그러나 반드시 끝나도록 잡는다
+    socket_connect_timeout=5,
+    socket_timeout=5,
 )
 
 
