@@ -1,11 +1,14 @@
 import logging
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 import config
 
 logging.basicConfig(level=logging.INFO)
+
+log = logging.getLogger(__name__)
 
 intents = discord.Intents.default()
 
@@ -26,7 +29,32 @@ bot = WauBot()
 
 @bot.event
 async def on_ready():
-    logging.info("로그인 완료: %s (id=%s)", bot.user, bot.user.id)
+    log.info("로그인 완료: %s (id=%s)", bot.user, bot.user.id)
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction, error: app_commands.AppCommandError
+):
+    # Redis 장애 등으로 명령어가 실패하면 사용자에게는 아무 응답도 가지 않는다.
+    # 원인은 로그로 남기고, 사용자에게는 내부 정보를 노출하지 않는 안내만 보낸다
+    command = interaction.command.name if interaction.command else "unknown"
+    log.error(
+        "명령어 실행 실패 (command=%s, guild_id=%s)",
+        command,
+        interaction.guild_id,
+        exc_info=error,
+    )
+
+    message = "⚠️ 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        # 인터랙션 토큰이 이미 만료된 경우. 원인은 위에서 이미 기록했다
+        log.warning("오류 안내 전송 실패 (command=%s)", command)
 
 
 if __name__ == "__main__":
