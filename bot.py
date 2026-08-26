@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import socket
+import time
 
 import aiohttp
 import discord
@@ -51,12 +52,45 @@ async def on_app_command_error(
         log.warning("오류 안내 전송 실패 (command=%s)", command)
 
 
+def _build_http_trace() -> aiohttp.TraceConfig:
+    """요청 한 건을 DNS·커넥션·전송 단계로 쪼개 로그로 남긴다.
+
+    어느 단계에서 시간이 새는지는 총 소요 시간만으로는 알 수 없다.
+    """
+    trace = aiohttp.TraceConfig()
+
+    async def on_start(session, ctx, params):
+        ctx.started = time.monotonic()
+        ctx.url = params.url.path
+        log.info("http 시작 %s %s", params.method, ctx.url)
+
+    def stage(name):
+        async def hook(session, ctx, params):
+            log.info("http %-22s +%.2fs %s", name, time.monotonic() - ctx.started, ctx.url)
+
+        return hook
+
+    trace.on_request_start.append(on_start)
+    trace.on_connection_queued_start.append(stage("connection_queued_start"))
+    trace.on_connection_queued_end.append(stage("connection_queued_end"))
+    trace.on_connection_create_start.append(stage("connection_create_start"))
+    trace.on_dns_resolvehost_start.append(stage("dns_start"))
+    trace.on_dns_resolvehost_end.append(stage("dns_end"))
+    trace.on_connection_create_end.append(stage("connection_create_end"))
+    trace.on_connection_reuseconn.append(stage("connection_reuse"))
+    trace.on_request_chunk_sent.append(stage("chunk_sent"))
+    trace.on_response_chunk_received.append(stage("chunk_received"))
+    trace.on_request_end.append(stage("request_end"))
+    return trace
+
+
 class WauBot(commands.Bot):
     def __init__(self, connector: aiohttp.BaseConnector):
         super().__init__(
             command_prefix=commands.when_mentioned,
             intents=intents,
             connector=connector,
+            http_trace=_build_http_trace() if config.LOG_LEVEL == "DEBUG" else None,
         )
 
     async def setup_hook(self):
